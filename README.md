@@ -42,3 +42,35 @@ Cells touching a part are cheaper than open air, which makes cables hug tubes an
 forced to cross, it is ripped up along with the wires it hit and they are re-routed in a different order.
 
 Units are inches throughout. Parts are simplified procedural models, not vendor CAD.
+
+---
+
+# Chute Lab — ping-pong-ball parachute simulator
+
+A second app in this repo (`parachute/`): a physics engine for small parachutes carrying a ping-pong ball.
+Run `npm run dev` and open **http://localhost:5173/parachute/** (the production build puts it at
+`dist/parachute/index.html`).
+
+Pick a scenario from the top bar or set everything yourself in the left panel. Fields in **Canopy**, **Lines**,
+**Payload** and **Launch** restart the run; **Air**, **Static**, **Aero** and **Solver** apply live. Color the canopy
+by material, pressure difference, surface charge, membrane tension or ram-air exposure. Charts compare this
+run with the previous one; **Export CSV** saves the whole time series, **Save / Load config** round-trips JSON.
+Keys: `Space` play/pause, `R` restart, `.` single step.
+
+## What is simulated
+
+| | |
+|---|---|
+| **Cloth** | XPBD with small steps (20 substeps/frame). Stretch stiffness from E·t, isometric bending from E·t³/12(1−ν²), material damping, point–triangle self-collision with friction, any planform (circle, ellipse, square, rectangle, polygon, cross), apex vent, sewn dome preform. Membrane tension comes from the constraint forces. |
+| **Lines** | Tension-only segments with EA stiffness and cylinder drag that snap at their break force; optional riser. |
+| **Payload** | Rigid sphere with quaternion spin, Cd(Re), Magnus lift, buoyancy, spin damping, ground bounce, rolling friction. Presets range from a 2.7 g ball to water- and sand-filled ones and a golf ball. |
+| **Aerodynamics** | Per-triangle two-face pressure (windward stagnation, leeward suction, wake). Ram-air cavity pressure has a finite filling time, a Darcy permeability (CFM) loss and vent loss. Ram pressure only reaches surfaces the inflow can see (depth buffers) and air can get between folded layers. Also: breathing, added air mass, Strouhal vortex shedding, skin friction. Integrated linearly-implicitly. |
+| **Static** | Coulomb forces between charged cloth patches, induced polarization, ground image charges, ball charge, ambient E-field. Charge moves by humidity-dependent surface conduction and leaks through the air. Contact charging against the floor and ball follows the triboelectric series. Charge is clamped at corona breakdown (shown as sparks). Packing charges touching layers oppositely, which is why folded film clings. |
+| **Atmosphere** | ISA pressure, moist-air density, Sutherland viscosity, air or CO₂, power-law wind shear, von Kármán turbulence, updrafts. Presets range from classroom and dry winter to Denver, Pikes Peak and Mars. |
+| **Packing** | Open, held by the apex, pie-folded (1–4 folds), wrapped around the ball, or crumpled; thrown at any speed and angle. There is also a wind-tunnel mode with the ball held fixed to measure Cd. |
+
+Detected outcomes include opening time, terminal velocity, Cd₀, opening shock, line breaks, streamers that never
+open, and partial inversion (skirt winding number ≠ 1).
+
+Checks: a 40 cm LDPE canopy in the 3 m/s tunnel gives Cd₀ ≈ 0.71, and the force balance closes (aero = weight +
+riser tension). Free descent with a 2.7 g ball is about 1 m/s airspeed. Results are converged at 20 substeps.

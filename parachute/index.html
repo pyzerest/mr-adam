@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Chute Lab</title>
+  <meta name="description" content="Cloth, aerodynamics and electrostatics simulator for ping-pong-ball parachutes." />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2 11a10 9 0 0 1 20 0z" fill="currentColor" opacity=".85"/><path d="M2 11l10 9M22 11l-10 9M8 11l4 9M16 11l-4 9" stroke="currentColor" stroke-width="1" fill="none"/><circle cx="12" cy="20.5" r="2" fill="currentColor"/></svg>
+      <span>Chute Lab</span>
+    </div>
+    <label class="scen">
+      <span class="sr">Scenario</span>
+      <select id="scenario" title="Load a complete scenario"></select>
+    </label>
+    <div class="transport" role="group" aria-label="Playback">
+      <button id="btnReset" class="icon" title="Restart (R)" aria-label="Restart"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5" /></svg></button>
+      <button id="btnPlay" class="icon primary" title="Play / pause (Space)" aria-label="Play or pause"><svg id="icoPlay" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" class="fill"/></svg></button>
+      <button id="btnStep" class="icon" title="Step one frame (.)" aria-label="Step one frame"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8z M18 4v16" /></svg></button>
+      <select id="speed" title="Time scale" aria-label="Time scale">
+        <option value="2">2×</option><option value="1" selected>1×</option><option value="0.5">½×</option>
+        <option value="0.25">¼×</option><option value="0.1">0.1×</option><option value="0.03">0.03×</option>
+      </select>
+    </div>
+    <label class="colorby">
+      <span>Color</span>
+      <select id="colorMode">
+        <option value="material">Material</option>
+        <option value="pressure">Pressure Δp</option>
+        <option value="charge">Surface charge</option>
+        <option value="stress">Fabric stress</option>
+        <option value="exposure">Ram-air exposure</option>
+      </select>
+    </label>
+    <div class="spacer"></div>
+    <button id="btnTheme" class="icon" title="Toggle light / dark" aria-label="Toggle theme"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg></button>
+  </header>
+
+  <main class="layout">
+    <aside class="panel" id="panel">
+      <nav class="tabs" id="tabs" role="tablist"></nav>
+      <div class="tabbody" id="tabbody"></div>
+      <div class="panelfoot">
+        <button id="btnSave">Save config</button>
+        <button id="btnLoad">Load config</button>
+        <button id="btnCsv">Export CSV</button>
+        <input type="file" id="fileLoad" accept=".json,application/json" hidden />
+      </div>
+    </aside>
+
+    <section class="stage">
+      <div class="viewport" id="viewport">
+        <canvas id="gl"></canvas>
+        <div class="hud" id="hud"></div>
+        <div class="legend" id="colorLegend"></div>
+        <div class="busy" id="busy" hidden><div class="spin"></div><span>Packing &amp; relaxing…</span></div>
+        <div class="viewbtns">
+          <button id="camFollow" class="chip on" title="Camera follows the payload">Follow</button>
+          <button id="camReset" class="chip" title="Reset camera">Reset view</button>
+          <button id="showWind" class="chip on" title="Wind tracers">Air</button>
+          <button id="showTrail" class="chip on" title="Payload trail">Trail</button>
+        </div>
+        <div class="perf" id="perf"></div>
+      </div>
+      <div class="lower">
+        <div class="telemetry" id="telemetry"></div>
+        <div class="charts" id="charts"></div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section class="card">
+        <h3>Outcome</h3>
+        <div id="summary" class="kv"></div>
+      </section>
+      <section class="card">
+        <h3>Atmosphere &amp; material</h3>
+        <div id="derived" class="kv"></div>
+      </section>
+      <section class="card grow">
+        <h3>Event log</h3>
+        <ol id="events" class="events"></ol>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
