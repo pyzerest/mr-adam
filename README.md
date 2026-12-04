@@ -74,3 +74,15 @@ open, and partial inversion (skirt winding number ≠ 1).
 
 Checks: a 40 cm LDPE canopy in the 3 m/s tunnel gives Cd₀ ≈ 0.71, and the force balance closes (aero = weight +
 riser tension). Free descent with a 2.7 g ball is about 1 m/s airspeed. Results are converged at 20 substeps.
+
+## Windows desktop app
+
+`desktop/` wraps Chute Lab in Electron. To build a single portable `.exe` (works from Linux or Windows):
+
+```bash
+cd desktop
+npm install
+npm run dist     # → desktop/release/ChuteLab-1.0.0-portable.exe
+```
+
+`npm start` runs it as a desktop window without packaging.

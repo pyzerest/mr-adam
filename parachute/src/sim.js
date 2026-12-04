@@ -1310,7 +1310,7 @@ export class Sim {
     st.maxAlt = Math.max(st.maxAlt, b.x[1] - b.R);
     // terminal velocity: smoothed descent rate while open and not landed
     if (this.state === 'open' && !this.landed && b.v[1] < 0 && this.t - this.tOpen > 0.3) st.vtAvg = st.vtAvg == null ? -b.v[1] : st.vtAvg + (-b.v[1] - st.vtAvg) * 0.03;
-    if (Number.isFinite(Cd) && this.state === 'open') st.cdAvg = st.cdAvg == null ? Cd : st.cdAvg + (Cd - st.cdAvg) * 0.03;
+    if (Number.isFinite(Cd) && this.state === 'open' && !this.landed && b.v[1] < 0 && this.t - this.tOpen > 0.3) st.cdAvg = st.cdAvg == null ? Cd : st.cdAvg + (Cd - st.cdAvg) * 0.03;
     // in the wind tunnel the measured drag is what matters
     const totalMass = this.totalMass();
     this.now = {
