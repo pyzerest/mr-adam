@@ -127,6 +127,16 @@ export const GASES = {
 
 // Environment presets. pressure: null => from altitude with ISA lapse; wind in m/s.
 export const ENVIRONMENTS = {
+  reno: {
+    name: 'Reno, NV classroom — 1373 m, 21 °C, 25 % RH, still', gas: 'air', altitude: 1373, temperature: 21, pressure: null,
+    humidity: 25, gravity: 9.797, windSpeed: 0, windDir: 0, windShear: 0, turbulence: 0.03, turbLength: 0.5,
+    updraft: 0, ground: 'tile', eField: 0, airConductivity: 1.2e-14,
+  },
+  'reno-gym': {
+    name: 'Reno, NV gym — 1373 m, 20 °C, 25 % RH, HVAC drafts', gas: 'air', altitude: 1373, temperature: 20, pressure: null,
+    humidity: 25, gravity: 9.797, windSpeed: 0.3, windDir: 40, windShear: 0, turbulence: 0.25, turbLength: 2,
+    updraft: 0.05, ground: 'wood-gym', eField: 0, airConductivity: 1.2e-14,
+  },
   classroom: {
     name: 'Classroom — sea level, 21 °C, 45 % RH, still', gas: 'air', altitude: 0, temperature: 21, pressure: null,
     humidity: 45, gravity: 9.80665, windSpeed: 0, windDir: 0, windShear: 0, turbulence: 0.03, turbLength: 0.5,
@@ -191,7 +201,7 @@ const BASE = {
   payload: {
     preset: 'pingpong-40', ...PAYLOADS['pingpong-40'], spinX: 0, spinY: 0, spinZ: 0, cdModel: 're', cdFixed: 0.47, charge: 0,
   },
-  env: { preset: 'classroom', ...ENVIRONMENTS.classroom },
+  env: { preset: 'reno', ...ENVIRONMENTS.reno },
   stat: {
     enabled: true, mode: 'auto', sigmaMean: -2e-6, sigmaPatch: 4e-6, patchScale: 0.06,
     contactCharging: true, polarization: true, imageForces: true, conduction: true, evalEvery: 3, softening: 0.45,
@@ -204,7 +214,7 @@ const BASE = {
     cn: 0.85, cpCavity: 1.0, cpWake: 0.4, cf: 0.012, addedMass: 0.5, vortex: 0.12, strouhal: 0.14, ventLoss: 2.0, foldIngress: 0.35,
     openRef: 0.55,
   },
-  solver: { substeps: 20, iterations: 1, selfCollision: true, edgeCollision: false, collisionFrac: 0.12, frameDt: 1 / 60, groundEnabled: true },
+  solver: { substeps: 20, iterations: 1, selfCollision: true, untangle: true, edgeCollision: false, collisionFrac: 0.12, frameDt: 1 / 60, groundEnabled: true },
 };
 
 export function defaultConfig() {
@@ -213,8 +223,16 @@ export function defaultConfig() {
 
 // Full scenarios: partial overrides applied on top of the defaults.
 export const SCENARIOS = {
+  'reno-toss': {
+    name: 'Reno classroom toss — trash-bag chute wrapped on ball (1373 m)',
+    apply: (c) => { setEnv(c, 'reno'); setCanopy(c, 'ldpe-thin'); c.deploy.state = 'wrapped'; c.deploy.height = 1.4; c.deploy.launchSpeed = 6; c.deploy.launchElev = 88; },
+  },
+  'reno-gym-drop': {
+    name: 'Reno gym drop — painter\'s plastic chute from the bleachers (6 m)',
+    apply: (c) => { setEnv(c, 'reno-gym'); setCanopy(c, 'painters-plastic'); c.deploy.state = 'hanging'; c.deploy.height = 6; c.deploy.launchSpeed = 0; },
+  },
   'class-toss': {
-    name: 'Classroom toss — trash-bag chute wrapped on ball',
+    name: 'Sea-level classroom toss — same chute, denser air',
     apply: (c) => { setEnv(c, 'classroom'); setCanopy(c, 'ldpe-thin'); c.deploy.state = 'wrapped'; c.deploy.height = 1.4; c.deploy.launchSpeed = 6; c.deploy.launchElev = 88; },
   },
   'stair-drop': {

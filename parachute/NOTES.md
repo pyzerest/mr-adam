@@ -16,7 +16,21 @@ User-facing docs are in the repo `README.md`; this file is about how the engine 
 | `tools/*.mjs` | Headless diagnostics (run with `node parachute/tools/<script>.mjs …` from the repo root). |
 | `../desktop/` | Electron wrapper → portable Windows exe (`cd desktop && npm install && npm run dist`). |
 
-Everything in `src/` except the UI files runs in Node, so physics can be tested headlessly.
+Everything in `src/` except the UI files runs in Node, so physics can be tested headlessly. The browser app also takes
+URL parameters for headless checks and sharing: `?scenario=<key>&t=<seconds>` steps a run synchronously to `t` and pauses
+(any `path.to.key=value` override works too; `document.body.dataset.ready` is set when done), `?pause=1` loads paused.
+
+## App features worth knowing about (main.js)
+
+- **Baked packings are cached.** `createSim(cfg, cache)` keys the packing pre-simulation on geometry + packing + solver
+  settings (`bakeKey`), stores the baked positions in memory and localStorage (24 most recent), and a restart with the
+  same setup skips the bake entirely (≈3 ms instead of 0.5–1 s). The release phase (velocities, charge) always runs.
+- **Replay.** Every simulated frame is recorded (`snapshot()` ≈ 13 kB: positions, ball, line tensions, pressure /
+  charge / stress / exposure fields, telemetry). The timeline under the viewport scrubs through it; Replay plays it back
+  without simulating and joins the live simulation when it reaches the end. `,`/`.` step back/forward, Home/End jump.
+- **Export video.** Replays at 1× while a `MediaRecorder` captures a 2-D canvas (WebGL view + HUD + settings caption);
+  downloads `<scenario>-<stamp>.webm` plus a `.json` of the config with a `_run` block (events, outcome). Load config
+  strips `_run`.
 
 ## Diagnostic scripts (`tools/`)
 
@@ -27,6 +41,7 @@ Everything in `src/` except the UI files runs in Node, so physics can be tested 
 | `isect.mjs <scenario> [k=v…]` | Counts cloth self-intersections (edge passing through a triangle) every 0.5 s. A flat sheet gives 0. `countIntersections(sim)` is exported. |
 | `diag.mjs <scenario> [k=v…]` | Snapshot of the canopy state (mouth radius, cavity pressure, exposure, winding, contacts). `F=<frames>`. |
 | `ballup.mjs` | Drops every scenario × packing with zero throw and reports any upward ball motion. |
+| `glitch.mjs <scenario> [k=v…]` | Per-frame anomaly scan: fastest node, ball acceleration spikes, tension spikes, NaNs. `T=<s>`. |
 | `prof.mjs <scenario>` | ms/frame per engine function. |
 
 Overrides are `path.to.key=value` on the config (e.g. `deploy.height=30 solver.selfCollision=false`), plus `mat=<canopy preset>` and `env=<environment preset>`.
@@ -39,42 +54,30 @@ Overrides are `path.to.key=value` on the config (e.g. `deploy.height=30 solver.s
 - Membrane tension is computed from XPBD constraint forces (`eF`), not geometric strain (strain is solver residual).
 - Added air mass: constraints use `w = 1/(m + m_added)` for canopy nodes (was a bug that hid ~60 % of the aero load).
 
-## Open problem 1 — canopies jam in a crumpled, half-open shape (HIGH)
+## Resolved — canopies jammed in a crumpled, half-open shape
 
-**Symptom (user report):** after opening, the canopy can end up in a jagged, crumpled blob and stays like that for the rest of
-the flight. Inflation sits around 30–35 % (a healthy canopy is ~58 %) while the mouth is fully open and the cavity is at full ram pressure.
+**Symptom (was):** after a toss the canopy ended in a jagged blob (30–35 % inflation, or worse) for the rest of the flight,
+with 100–200 edge-through-triangle self-intersections that never cleared.
 
-**Reproduce:**
+**Cause:** collision was point–triangle only, so two edges could slip through each other without any vertex entering a
+triangle. Once crossed, every node near the crossing sat at the correct distance from the *wrong* side of the other layer,
+so the persistent side flags held the tangle in place (nothing was "wrong" locally; the topology was).
 
-```bash
-node parachute/tools/stuck.mjs class-toss deploy.height=30      # ~33–35 % inflation forever
-node parachute/tools/stuck.mjs stair-drop deploy.height=30      # healthy reference, ~58 %
-node parachute/tools/isect.mjs class-toss deploy.state=hanging  # ~100+ locked self-intersections
-node parachute/tools/isect.mjs stair-drop                       # healthy: ~15
-```
+**Fix (`Sim.untangle`, `solver.untangle`, on by default):** every pair gather (4 substeps) also tests the edges of each
+gathered node against the nearby triangles for a genuine crossing (rest-state neighbours excluded, same rule as contacts).
+Each crossing is retracted directly: the endpoint nearest the pierced triangle is moved back through it to one contact
+thickness on the far side, the triangle's vertices move the other way (mass-weighted), x and p are moved together so there
+is no velocity kick, and the moved nodes get their side flags from geometry in `flagPairs()`. The pair gather radius was
+widened to 1.15 spacings so it holds every triangle an edge could pierce; pairs beyond the contact reach carry side 0 and
+are skipped by the contact solver. Cost is nil (the pair build was restructured, total ms/frame went 12.0 → 11.5).
 
-It happens after the ball is thrown upward (`class-toss`, `nylon-toss`): the canopy flips over at apogee and crumples.
+Result: `stuck.mjs class-toss deploy.height=30` goes from 93 % "collapsed" to 97–99 % "open" at 45–60 % inflation,
+intersections fall to 0–5 within ~2 s (`isect.mjs`); the healthy `stair-drop` is unchanged (~55 %).
 
-**Findings so far**
-- The jammed state has ~1100 cloth contacts (healthy: ~70) and 100–200 edge-through-triangle intersections that never clear.
-- Cause of the intersections: collision is point–triangle only, so two edges can slip through each other with no vertex entering a
-  triangle. The point–triangle side flags (`sideMap`, persisted while |d| < thickness) then hold the crossing in place.
-- The old wrapped packing (attractor k = 900) produced 181 intersections before release; it is now k = 300 for 0.6 s
-  (`deploy.js`), which cuts this a lot. Default toss inflation went from 33 % to 35 % — better, but not fixed.
-- An edge–edge collision pass exists (`buildEdgePairs` / `edgeCollide` / `segClosest` in `sim.js`, toggle
-  `solver.edgeCollision`, **off by default**). Excluding pairs within 1.2 spacings in the rest shape made the healthy
-  canopy too stiff (58 % → 33 %); with 3 spacings the healthy case is fine (~52 %) but the tossed case is not fixed (~26 %)
-  and it costs ~11 ms/frame (the pair build dominates).
-- Raising gap pressure (`aero.foldIngress=1`) or setting friction to 0 each help a little (33 → ~40–44 %).
-- With self-collision off the tossed canopy is even worse (6 %): the cloth passes freely through itself into a tangle.
-
-**Ideas not yet tried**
-- Global intersection analysis / untangling (Baraff, Witkin & Kass 2003, "Untangling cloth"): find intersection contours each
-  few frames and push the enclosed region back through, instead of locking crossings with persistent side flags.
-- Continuous collision detection (swept vertex–face and edge–edge) instead of the relative-velocity clamp.
-- Speed up the edge-pair build (reuse the triangle hash, or only test edges of triangles already in contact).
-- Physics side: inside an inflated canopy every fold that opens into the cavity should see the full cavity pressure.
-  Currently gap faces get `Pin · foldIngress` (0.35). Consider scaling ingress toward 1 with mouth openness.
+What remains: a 6 m/s toss is chaotic (1-ULP differences between V8 versions change the outcome), so the browser and
+Node can show different flights for the same settings, and a toss still sometimes ends crumpled / partially inverted
+(winding 0) for a while before opening. Those states are now transient rather than locked. `now.crossings` (telemetry
+"Cloth crossings fixed") shows how many retractions the last frame needed.
 
 ## Open problem 2 — multi-fold packs
 

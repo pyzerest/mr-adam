@@ -183,7 +183,7 @@ export class Renderer {
   }
 
   focusPoint() {
-    const s = this.sim, b = s.ball.x, x = s.x;
+    const s = this.sim, fr = this.viewFrame, b = fr ? fr.ball.x : s.ball.x, x = fr ? fr.x : s.x;
     let cx = 0, cy = 0, cz = 0;
     for (let i = 0; i < s.nc; i++) { cx += x[3 * i]; cy += x[3 * i + 1]; cz += x[3 * i + 2]; }
     cx /= s.nc; cy /= s.nc; cz /= s.nc;
@@ -207,12 +207,15 @@ export class Renderer {
     this.controls.target.add(delta); this.camera.position.add(delta); this.target.copy(p);
   }
 
-  update(force = false) {
+  // frame: an optional recorded frame ({x, ball, sT, sAlive, triN, q, nodeStress, ex}) to draw
+  // instead of the live simulation state (replay / scrubbing).
+  update(force = false, frame = null) {
     const s = this.sim;
     if (!s) return;
-    const x = s.x, nc = s.nc, mesh = s.mesh;
+    const x = frame ? frame.x : s.x, nc = s.nc, mesh = s.mesh;
+    this.viewFrame = frame; // the camera follows what is on screen (a recorded frame while scrubbing)
     for (let i = 0; i < 3 * nc; i++) this.cPos[i] = x[i];
-    this.colorCanopy();
+    this.colorCanopy(frame);
     const geo = this.canopy.geometry;
     geo.attributes.position.needsUpdate = true;
     geo.attributes.color.needsUpdate = true;
@@ -225,12 +228,13 @@ export class Renderer {
     const lm = s.cfg.lines.material, base = hex(lm.color), hot = [0.93, 0.27, 0.28], warm = [0.96, 0.6, 0.15];
     const sub = Math.max(1, Math.round(s.cfg.solver.substeps)), h = s.cfg.solver.frameDt / sub, ih2 = 1 / (h * h);
     const ns = s.sI.length, lp = this.lPos, lc = this.lCol;
+    const alive = frame ? frame.sAlive : s.sAlive;
     for (let k = 0; k < ns; k++) {
       const a = 3 * s.sI[k], b = 3 * s.sJ[k], o = 6 * k;
-      if (!s.sAlive[k]) { for (let j = 0; j < 6; j++) lp[o + j] = x[a + (j % 3)]; continue; }
+      if (!alive[k]) { for (let j = 0; j < 6; j++) lp[o + j] = x[a + (j % 3)]; continue; }
       lp[o] = x[a]; lp[o + 1] = x[a + 1]; lp[o + 2] = x[a + 2];
       lp[o + 3] = x[b]; lp[o + 4] = x[b + 1]; lp[o + 5] = x[b + 2];
-      const T = Math.max(0, -s.sT[k] * ih2);
+      const T = frame ? frame.sT[k] : Math.max(0, -s.sT[k] * ih2);
       const fr = Math.min(1, T / (lm.breakForce * (s.sLine[k] < 0 ? 2 : 1)));
       const t = Math.sqrt(fr);
       if (t < 0.5) lerp3(base, warm, t * 2, lc, o); else lerp3(warm, hot, (t - 0.5) * 2, lc, o);
@@ -239,9 +243,10 @@ export class Renderer {
     this.lines.geometry.attributes.position.needsUpdate = true;
     this.lines.geometry.attributes.color.needsUpdate = true;
     // ball
-    const B = s.ball;
+    const B = frame ? frame.ball : s.ball;
     this.ball.position.set(B.x[0], B.x[1], B.x[2]);
     this.ball.quaternion.set(B.q[0], B.q[1], B.q[2], B.q[3]);
+    if (frame) { this.trail.visible = this.showTrail; this.sparkPts.geometry.setDrawRange(0, 0); return; }
     // trail
     if (this.showTrail) {
       const n = this.trailN || 0, tp = this.trailPos;
@@ -265,7 +270,7 @@ export class Renderer {
     this.sparkPts.geometry.attributes.position.needsUpdate = true;
   }
 
-  colorCanopy() {
+  colorCanopy(frame = null) {
     const s = this.sim, nc = s.nc, col = this.cCol, mode = this.colorMode;
     if (mode === 'material' || !this.baseColor) {
       const c = this.baseColor || [0.9, 0.9, 0.9];
@@ -276,20 +281,21 @@ export class Renderer {
     const tris = s.mesh.tris, nt = tris.length / 3;
     const acc = this._acc || (this._acc = new Float64Array(nc));
     const cnt = this._cnt || (this._cnt = new Float64Array(nc));
-    if (acc.length !== nc) { this._acc = new Float64Array(nc); this._cnt = new Float64Array(nc); return this.colorCanopy(); }
+    if (acc.length !== nc) { this._acc = new Float64Array(nc); this._cnt = new Float64Array(nc); return this.colorCanopy(frame); }
     let vmax = 0;
+    const triN = frame ? frame.triN : s.triN, q = frame ? frame.q : s.q, stress = frame ? frame.nodeStress : s.nodeStress;
     if (mode === 'pressure' || mode === 'exposure') {
       acc.fill(0); cnt.fill(0);
-      const ex1 = s.exposure, ex2 = s.exposure2;
+      const ex1 = frame ? frame.ex : s.exposure, ex2 = frame ? null : s.exposure2;
       for (let k = 0; k < nt; k++) {
-        const v = mode === 'pressure' ? s.triN[k] : (ex1 ? Math.max(ex1[k], ex2[k]) : 0);
+        const v = mode === 'pressure' ? triN[k] : (ex1 ? (ex2 ? Math.max(ex1[k], ex2[k]) : ex1[k]) : 0);
         for (let j = 0; j < 3; j++) { const i = tris[3 * k + j]; acc[i] += v; cnt[i]++; }
       }
       for (let i = 0; i < nc; i++) { acc[i] = cnt[i] ? acc[i] / cnt[i] : 0; vmax = Math.max(vmax, Math.abs(acc[i])); }
     } else if (mode === 'charge') {
-      for (let i = 0; i < nc; i++) { acc[i] = (s.q[i] / s.area[i]) * 1e6; vmax = Math.max(vmax, Math.abs(acc[i])); }
+      for (let i = 0; i < nc; i++) { acc[i] = (q[i] / s.area[i]) * 1e6; vmax = Math.max(vmax, Math.abs(acc[i])); }
     } else if (mode === 'stress') {
-      for (let i = 0; i < nc; i++) { acc[i] = s.nodeStress[i]; vmax = Math.max(vmax, acc[i]); }
+      for (let i = 0; i < nc; i++) { acc[i] = stress[i]; vmax = Math.max(vmax, acc[i]); }
     }
     let r;
     if (mode === 'exposure') r = 1;

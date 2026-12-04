@@ -1,15 +1,43 @@
 // Initial configurations: how the chute is packed / held before release.
 import { Sim, clamp } from './sim.js';
 
-export function createSim(cfg, onProgress) {
+// cache: optional Map-like {get(key), set(key, value)} holding baked packings, so a restart with the
+// same geometry / packing skips the pre-simulation.
+export function createSim(cfg, cache) {
   const sim = new Sim(cfg);
-  setup(sim);
+  const key = cache ? bakeKey(cfg) : null;
+  const hit = key ? cache.get(key) : null;
+  sim.reset();
+  if (hit && restoreBake(sim, hit)) sim.bakedFromCache = true;
+  else { bake(sim); if (key) cache.set(key, snapshotBake(sim)); }
+  release(sim);
   return sim;
 }
 
-export function setup(sim) {
+export function setup(sim) { sim.reset(); bake(sim); release(sim); return sim; }
+
+// Everything the packing pre-simulation depends on (not the live aero / static / wind settings).
+export function bakeKey(cfg) {
+  const { canopy, lines, payload, deploy, solver, env } = cfg;
+  return JSON.stringify({ canopy, lines, payload, deploy, solver, g: env.gravity, ground: env.ground });
+}
+
+export function snapshotBake(sim) {
+  return { N: sim.N, x: Float64Array.from(sim.x), ball: { x: [...sim.ball.x], q: [...sim.ball.q] }, pin: Uint8Array.from(sim.pin) };
+}
+
+export function restoreBake(sim, snap) {
+  if (!snap || snap.N !== sim.N || !snap.x || snap.x.length !== sim.x.length) return false;
+  sim.x.set(snap.x);
+  sim.ball.x = [...snap.ball.x];
+  sim.ball.q = [...snap.ball.q];
+  sim.ball.fixed = false;
+  sim.v.fill(0);
+  return true;
+}
+
+function bake(sim) {
   const c = sim.cfg, d = c.deploy, mesh = sim.mesh, nc = sim.nc, x = sim.x, b = sim.ball;
-  sim.reset();
   const tunnel = d.windTunnel;
   // --- 1. open geometry: canopy rest shape above, lines straight, ball below.
   for (let i = 0; i < 3 * nc; i++) x[i] = mesh.pos[i];
@@ -61,7 +89,12 @@ export function setup(sim) {
     b.fixed = true;
     b.x = [0, d.tunnelHeight + b.R, 0];
   }
-  // --- 2. release
+}
+
+// --- 2. release
+function release(sim) {
+  const c = sim.cfg, d = c.deploy, b = sim.ball, tunnel = d.windTunnel, state = d.state;
+  if (tunnel) { b.fixed = true; b.x = [0, d.tunnelHeight + b.R, 0]; }
   sim.opts = { aero: true, gravity: true, stat: true, attractor: null, damp: 0, ballCollide: true, selfCollide: true };
   sim.sAlive.fill(1);
   const s = tunnel ? 0 : d.launchSpeed, el = (d.launchElev * Math.PI) / 180, az = (d.launchAzim * Math.PI) / 180;
@@ -80,6 +113,15 @@ export function setup(sim) {
   sim.measure(c.solver.frameDt);
   sim.events = [{ t: 0, msg: tunnel ? `Wind tunnel at ${d.tunnelSpeed} m/s` : `Released (${state}) from ${(b.x[1] - b.R).toFixed(2)} m` }];
   return sim;
+}
+
+// Serialisable form of a bake snapshot (for localStorage) and back.
+export function packBake(snap) {
+  return { N: snap.N, x: Array.from(snap.x, (v) => +v.toFixed(6)), ball: snap.ball, pin: Array.from(snap.pin) };
+}
+export function unpackBake(o) {
+  if (!o || !Array.isArray(o.x)) return null;
+  return { N: o.N, x: Float64Array.from(o.x), ball: o.ball, pin: Uint8Array.from(o.pin || []) };
 }
 
 function placeLines(sim, conf) {

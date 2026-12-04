@@ -78,6 +78,15 @@ export class Sim {
       this.eC[k] = 1 / Math.max(1e-9, kst);
       this.eW[k] = L / Math.max(1e-12, Aadj); // edge force → membrane tension (N → N/m)
     }
+    // node → incident edges (CSR), for the untangler
+    {
+      const deg = new Int32Array(nc + 1);
+      for (let k = 0; k < ne; k++) { deg[edges[k].a + 1]++; deg[edges[k].b + 1]++; }
+      for (let i = 0; i < nc; i++) deg[i + 1] += deg[i];
+      const fill = deg.slice(0, nc), list = new Int32Array(2 * ne);
+      for (let k = 0; k < ne; k++) { list[fill[edges[k].a]++] = k; list[fill[edges[k].b]++] = k; }
+      this.nodeEdgeStart = deg; this.nodeEdges = list;
+    }
     // --- bending stencils (Bergou isometric), weights from the flat pattern
     const B = (E * t * t * t) / (12 * (1 - NU * NU));
     const nb = mesh.bends.length;
@@ -166,7 +175,7 @@ export class Sim {
     this.opts = { aero: true, gravity: true, stat: true, attractor: null, damp: 0, ballCollide: true, selfCollide: true };
     this.x.fill(0); this.v.fill(0); this.p.fill(0); this.q.fill(0); this.fs.fill(0); this.pin.fill(0);
     this.sAlive.fill(1);
-    this.sideMap = null; this.triPairs = null; this.edgeSideMap = null; this.edgePairs = null; this.exposure = null; this.cav = null; this.gapFace = null;
+    this.sideMap = null; this.triPairs = null; this.nCrossings = 0; this.edgeSideMap = null; this.edgePairs = null; this.exposure = null; this.cav = null; this.gapFace = null;
     this.vortex = { psi: this.rnd() * Math.PI * 2, amp: 0 };
     this.stats = newStats();
     this.events = [];
@@ -909,10 +918,9 @@ export class Sim {
   // Candidate pairs are collected every few substeps with a spatial hash of triangle centroids,
   // remembering which side of the triangle the node was on, so layers cannot pass through each
   // other between nodes (vertex-only collision lets fine layers interlock and jam).
-  buildTriPairs(th) {
-    const nc = this.nc, x = this.x, rest = this.rest, tris = this.mesh.tris, nt = tris.length / 3;
-    const sp = this.mesh.spacing;
-    const cs = sp * 0.9 + 2 * th, inv = 1 / cs;
+  // Spatial hash of triangle centroids (cell size cs).
+  buildTriHash(cs) {
+    const x = this.x, tris = this.mesh.tris, nt = tris.length / 3, inv = 1 / cs;
     const size = this.triHashSize || (this.triHashSize = 2 * nt + 1);
     const start = this.triStart || (this.triStart = new Int32Array(size + 1));
     const ent = this.triEnt || (this.triEnt = new Int32Array(nt));
@@ -928,14 +936,26 @@ export class Sim {
     for (let i = 0; i < size; i++) { s += start[i]; start[i] = s; }
     start[size] = s;
     for (let t = 0; t < nt; t++) { start[cellOf[t]]--; ent[start[cellOf[t]]] = t; }
+    return { size, start, ent, hc, inv };
+  }
+
+  // Candidate (node, triangle) pairs, gathered with the triangle hash every few substeps. The
+  // gather radius is wide enough to hold every triangle that an edge of the node could pierce;
+  // the contact solver then only resolves the pairs inside the contact reach (side ≠ 0).
+  // Order: gather → untangle (may move nodes) → flag sides from the final geometry.
+  buildTriPairs(th) {
+    const nc = this.nc, x = this.x, rest = this.rest, tris = this.mesh.tris, nt = tris.length / 3;
+    const sp = this.mesh.spacing;
+    const cs = sp * 0.9 + 2 * th;
+    const { size, start, ent, hc, inv } = this.buildTriHash(cs);
     let P = this.triPairs || (this.triPairs = new Int32Array(nc * 24));
     let np = 0;
     const seen = this._triSeen || (this._triSeen = new Int32Array(size).fill(-1));
     const rmin2 = (1.2 * sp) ** 2;
-    const reach = sp * 0.75 + 2 * th;
-    const oldSide = this.sideMap || new Map(), newSide = new Map();
-    const gapFace = this.gapFace && this.gapFace.length === nt ? this.gapFace.fill(0) : (this.gapFace = new Uint8Array(nt));
-    const gapMax = 0.6 * sp;
+    // an edge of i (length ≈ sp) can only pierce triangles whose centroid is within
+    // sp (far endpoint) + 0.6 sp (circumradius) of i; the hash's 3×3×3 cells cover ≥ cs ≈ 1.1 sp
+    // from i, so the gather reach is capped there (a long edge in a sharply stretched spot is rare)
+    const gather = Math.min(1.15 * sp, cs), gather2 = gather * gather;
     for (let i = 0; i < nc; i++) {
       const ix = 3 * i, px = x[ix], py = x[ix + 1], pz = x[ix + 2];
       const cx = Math.floor(px * inv), cy = Math.floor(py * inv), cz = Math.floor(pz * inv);
@@ -947,34 +967,139 @@ export class Sim {
           const t = ent[e];
           const a = tris[3 * t], b = tris[3 * t + 1], c = tris[3 * t + 2];
           if (a === i || b === i || c === i) continue;
+          const A = 3 * a, B = 3 * b, C = 3 * c;
+          const gx = (x[A] + x[B] + x[C]) / 3 - px, gy = (x[A + 1] + x[B + 1] + x[C + 1]) / 3 - py, gz = (x[A + 2] + x[B + 2] + x[C + 2]) / 3 - pz;
+          if (gx * gx + gy * gy + gz * gz > gather2) continue;
           // skip triangles that are near the node in the sewn rest state (same neighbourhood)
           let near = false;
-          for (const v of [a, b, c]) {
-            const dx = rest[3 * v] - rest[ix], dy = rest[3 * v + 1] - rest[ix + 1], dz = rest[3 * v + 2] - rest[ix + 2];
+          for (let j = 0; j < 3; j++) {
+            const v = 3 * tris[3 * t + j];
+            const dx = rest[v] - rest[ix], dy = rest[v + 1] - rest[ix + 1], dz = rest[v + 2] - rest[ix + 2];
             if (dx * dx + dy * dy + dz * dz < rmin2) { near = true; break; }
           }
           if (near) continue;
-          const A = 3 * a, B = 3 * b, C = 3 * c;
-          const gx = (x[A] + x[B] + x[C]) / 3 - px, gy = (x[A + 1] + x[B + 1] + x[C + 1]) / 3 - py, gz = (x[A + 2] + x[B + 2] + x[C + 2]) / 3 - pz;
-          if (gx * gx + gy * gy + gz * gz > reach * reach) continue;
-          const ux = x[B] - x[A], uy = x[B + 1] - x[A + 1], uz = x[B + 2] - x[A + 2];
-          const vx = x[C] - x[A], vy = x[C + 1] - x[A + 1], vz = x[C + 2] - x[A + 2];
-          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-          const d = (px - x[A]) * nx + (py - x[A + 1]) * ny + (pz - x[A + 2]) * nz;
           if (np + 3 > P.length) { const nw = new Int32Array(P.length * 2); nw.set(P); P = this.triPairs = nw; }
-          // keep the side a node was on while it stays near this triangle (no tunnelling flips)
-          const key = i * nt + t, dn = d / Math.hypot(nx, ny, nz);
-          let side = dn >= 0 ? 1 : -1;
-          const prev = oldSide.get(key);
-          if (prev !== undefined && Math.abs(dn) < th) side = prev; // deeper ones self-heal to the geometric side
-          newSide.set(key, side);
-          P[np++] = i; P[np++] = t; P[np++] = side;
-          if (Math.abs(dn) < gapMax) gapFace[t] |= side > 0 ? 1 : 2; // bit1: a layer in front of +n, bit2: of −n
+          P[np++] = i; P[np++] = t; P[np++] = 0;
         }
       }
     }
     for (let i = 0; i < size; i++) seen[i] = -1;
     this.nTriPairs = np / 3;
+    const moved = this.moved || (this.moved = new Uint8Array(nc));
+    moved.fill(0);
+    if (this.cfg.solver.untangle !== false) this.untangle(th);
+    this.flagPairs(th);
+  }
+
+  // Edge–triangle intersections: the cloth has passed through itself. Point–triangle contacts
+  // cannot undo that (every node near the crossing already sits at the correct distance from the
+  // *wrong* side, so the contacts hold the tangle in place). Each crossing is retracted directly:
+  // the endpoint of the piercing edge nearest to the pierced triangle is moved back through it
+  // (the shortest way out of the crossing) and the triangle moves the other way, mass-weighted.
+  // The move is applied to x and p alike, so it carries no velocity kick; the moved nodes get
+  // their side flags rebuilt from geometry in flagPairs().
+  untangle(th) {
+    const nc = this.nc, x = this.x, p = this.p, rest = this.rest, tris = this.mesh.tris, w = this.w, pin = this.pin;
+    const A = this.eA, B = this.eB, es = this.nodeEdgeStart, el = this.nodeEdges, moved = this.moved;
+    const rmin2 = (1.2 * this.mesh.spacing) ** 2;
+    let P = this.triPairs, np = this.nTriPairs;
+    const np0 = np; // pairs appended below are contacts only, not new crossing candidates
+    let n = 0;
+    for (let k = 0; k < np0; k++) {
+      const i = P[3 * k], t = P[3 * k + 1];
+      const t0 = tris[3 * t], t1 = tris[3 * t + 1], t2 = tris[3 * t + 2];
+      const P0 = 3 * t0, P1 = 3 * t1, P2 = 3 * t2;
+      for (let q = es[i]; q < es[i + 1]; q++) {
+        const e = el[q];
+        const j = A[e] === i ? B[e] : A[e];
+        if (j === t0 || j === t1 || j === t2) continue;
+        // the far endpoint must not be a rest-state neighbour of the triangle either (crease, not crossing)
+        const jx = 3 * j;
+        let near = false;
+        for (let m = 0; m < 3; m++) {
+          const v = 3 * tris[3 * t + m];
+          const dx = rest[v] - rest[jx], dy = rest[v + 1] - rest[jx + 1], dz = rest[v + 2] - rest[jx + 2];
+          if (dx * dx + dy * dy + dz * dz < rmin2) { near = true; break; }
+        }
+        if (near) continue;
+        const ia = 3 * i, ib = jx;
+        const ux = x[P1] - x[P0], uy = x[P1 + 1] - x[P0 + 1], uz = x[P1 + 2] - x[P0 + 2];
+        const vx = x[P2] - x[P0], vy = x[P2 + 1] - x[P0 + 1], vz = x[P2 + 2] - x[P0 + 2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const nl = Math.hypot(nx, ny, nz);
+        if (nl < 1e-14) continue;
+        nx /= nl; ny /= nl; nz /= nl;
+        const da = (x[ia] - x[P0]) * nx + (x[ia + 1] - x[P0 + 1]) * ny + (x[ia + 2] - x[P0 + 2]) * nz;
+        const db = (x[ib] - x[P0]) * nx + (x[ib + 1] - x[P0 + 1]) * ny + (x[ib + 2] - x[P0 + 2]) * nz;
+        if (da * db >= 0) continue;
+        const s = da / (da - db);
+        const qx = x[ia] + s * (x[ib] - x[ia]) - x[P0], qy = x[ia + 1] + s * (x[ib + 1] - x[ia + 1]) - x[P0 + 1], qz = x[ia + 2] + s * (x[ib + 2] - x[ia + 2]) - x[P0 + 2];
+        const d00 = ux * ux + uy * uy + uz * uz, d01 = ux * vx + uy * vy + uz * vz, d11 = vx * vx + vy * vy + vz * vz;
+        const d20 = qx * ux + qy * uy + qz * uz, d21 = qx * vx + qy * vy + qz * vz;
+        const den = d00 * d11 - d01 * d01;
+        if (den < 1e-20) continue;
+        const bv = (d11 * d20 - d01 * d21) / den, bw = (d00 * d21 - d01 * d20) / den, bu = 1 - bv - bw;
+        if (bu < 0 || bv < 0 || bw < 0) continue;
+        // retract the shallower endpoint through the triangle, to one thickness on the far side
+        const shallowI = Math.abs(da) <= Math.abs(db);
+        const mv = shallowI ? i : j, di = shallowI ? da : db;
+        if (pin[mv]) continue;
+        const delta = (di < 0 ? th : -th) - di;
+        const wi = w[mv], w0 = pin[t0] ? 0 : w[t0], w1 = pin[t1] ? 0 : w[t1], w2 = pin[t2] ? 0 : w[t2];
+        const W = wi + w0 * bu * bu + w1 * bv * bv + w2 * bw * bw;
+        if (W === 0) continue;
+        const kk = delta / W;
+        const ii = 3 * mv;
+        let m = wi * kk;
+        x[ii] += m * nx; x[ii + 1] += m * ny; x[ii + 2] += m * nz; p[ii] += m * nx; p[ii + 1] += m * ny; p[ii + 2] += m * nz;
+        m = -w0 * bu * kk; x[P0] += m * nx; x[P0 + 1] += m * ny; x[P0 + 2] += m * nz; p[P0] += m * nx; p[P0 + 1] += m * ny; p[P0 + 2] += m * nz;
+        m = -w1 * bv * kk; x[P1] += m * nx; x[P1 + 1] += m * ny; x[P1 + 2] += m * nz; p[P1] += m * nx; p[P1 + 1] += m * ny; p[P1 + 2] += m * nz;
+        m = -w2 * bw * kk; x[P2] += m * nx; x[P2 + 1] += m * ny; x[P2 + 2] += m * nz; p[P2] += m * nx; p[P2 + 1] += m * ny; p[P2 + 2] += m * nz;
+        moved[mv] = 1; moved[t0] = 1; moved[t1] = 1; moved[t2] = 1;
+        if (!shallowI) {
+          // the far endpoint was moved: make sure it has a contact pair with this triangle until the next gather
+          if (3 * np + 3 > P.length) { const nw = new Int32Array(P.length * 2); nw.set(P); P = this.triPairs = nw; }
+          P[3 * np] = j; P[3 * np + 1] = t; P[3 * np + 2] = 0; np++;
+        }
+        n++;
+      }
+    }
+    this.nTriPairs = np;
+    this.nCrossings = n;
+    if (n > this.fs_.crossings) this.fs_.crossings = n;
+    return n;
+  }
+
+  // Side flags for the gathered pairs. A node keeps the side it was on while it stays within the
+  // thickness of a triangle (no tunnelling flips between gathers); deeper ones, and nodes the
+  // untangler moved, take the geometric side. Pairs outside the contact reach get side 0.
+  flagPairs(th) {
+    const x = this.x, tris = this.mesh.tris, nt = tris.length / 3, sp = this.mesh.spacing;
+    const P = this.triPairs, np = this.nTriPairs, moved = this.moved;
+    const reach2 = (sp * 0.75 + 2 * th) ** 2;
+    const oldSide = this.sideMap || new Map(), newSide = new Map();
+    const gapFace = this.gapFace && this.gapFace.length === nt ? this.gapFace.fill(0) : (this.gapFace = new Uint8Array(nt));
+    const gapMax = 0.6 * sp;
+    for (let k = 0; k < np; k++) {
+      const i = P[3 * k], t = P[3 * k + 1];
+      const ix = 3 * i, px = x[ix], py = x[ix + 1], pz = x[ix + 2];
+      const A = 3 * tris[3 * t], B = 3 * tris[3 * t + 1], C = 3 * tris[3 * t + 2];
+      const gx = (x[A] + x[B] + x[C]) / 3 - px, gy = (x[A + 1] + x[B + 1] + x[C + 1]) / 3 - py, gz = (x[A + 2] + x[B + 2] + x[C + 2]) / 3 - pz;
+      if (gx * gx + gy * gy + gz * gz > reach2) { P[3 * k + 2] = 0; continue; }
+      const ux = x[B] - x[A], uy = x[B + 1] - x[A + 1], uz = x[B + 2] - x[A + 2];
+      const vx = x[C] - x[A], vy = x[C + 1] - x[A + 1], vz = x[C + 2] - x[A + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const nl = Math.hypot(nx, ny, nz);
+      if (nl < 1e-14) { P[3 * k + 2] = 0; continue; }
+      const dn = ((px - x[A]) * nx + (py - x[A + 1]) * ny + (pz - x[A + 2]) * nz) / nl;
+      const key = i * nt + t;
+      let side = dn >= 0 ? 1 : -1;
+      const prev = oldSide.get(key);
+      if (prev !== undefined && Math.abs(dn) < th && !moved[i]) side = prev;
+      newSide.set(key, side);
+      P[3 * k + 2] = side;
+      if (Math.abs(dn) < gapMax) gapFace[t] |= side > 0 ? 1 : 2; // bit1: a layer in front of +n, bit2: of −n
+    }
     this.sideMap = newSide;
   }
 
@@ -987,6 +1112,7 @@ export class Sim {
     let contacts = 0;
     for (let k = 0; k < np; k++) {
       const i = P[3 * k], t = P[3 * k + 1], side = P[3 * k + 2];
+      if (side === 0) continue; // outside the contact reach (gathered for the untangler only)
       const a = tris[3 * t], b = tris[3 * t + 1], c = tris[3 * t + 2];
       const I = 3 * i, A = 3 * a, B = 3 * b, C = 3 * c;
       const ux = x[B] - x[A], uy = x[B + 1] - x[A + 1], uz = x[B + 2] - x[A + 2];
@@ -1329,7 +1455,7 @@ export class Sim {
   resetFrameStats() {
     this.fs_ = {
       aero: [0, 0, 0], lineAero: [0, 0, 0], aeroN: 0, peakTension: 0, tensionSum: 0, tensionN: 0,
-      maxLineT: 0, maxStaticF: 0, sparks: 0, selfContacts: 0, ballAero: [0, 0, 0], aeroEff: [0, 0, 0], subs: 0,
+      maxLineT: 0, maxStaticF: 0, sparks: 0, selfContacts: 0, crossings: 0, ballAero: [0, 0, 0], aeroEff: [0, 0, 0], subs: 0,
     };
   }
 
@@ -1403,14 +1529,14 @@ export class Sim {
     st.maxAlt = Math.max(st.maxAlt, b.x[1] - b.R);
     // terminal velocity: smoothed descent rate while open and not landed
     if (this.state === 'open' && !this.landed && b.v[1] < 0 && this.t - this.tOpen > 0.3) st.vtAvg = st.vtAvg == null ? -b.v[1] : st.vtAvg + (-b.v[1] - st.vtAvg) * 0.03;
-    if (Number.isFinite(Cd) && this.state === 'open' && !this.landed && b.v[1] < 0 && this.t - this.tOpen > 0.3) st.cdAvg = st.cdAvg == null ? Cd : st.cdAvg + (Cd - st.cdAvg) * 0.03;
+    if (Number.isFinite(Cd) && Cd > 0 && this.state === 'open' && !this.landed && b.v[1] < 0 && this.t - this.tOpen > 0.3) st.cdAvg = st.cdAvg == null ? Cd : st.cdAvg + (Cd - st.cdAvg) * 0.03;
     // in the wind tunnel the measured drag is what matters
     const totalMass = this.totalMass();
     this.now = {
       t: this.t, alt: b.x[1] - b.R, vx: b.v[0], vy: b.v[1], vz: b.v[2], speed: vb, acc, drag, Cd, qd, vr,
       tension: T, peakTension: fs.peakTension, infl, proj, open: cs.open, rs: cs.rs, Pcav: cs.Pcav,
       qTot, qAbs, sMax, sigmaBd: this.atm.sigmaBd, maxStress, stressLimit: mat.tensile * mat.thickness,
-      maxStaticF: fs.maxStaticF, selfContacts: fs.selfContacts, Re: this.ballRe || 0, ballCd: this.ballCd || 0,
+      maxStaticF: fs.maxStaticF, selfContacts: fs.selfContacts, crossings: fs.crossings, Re: this.ballRe || 0, ballCd: this.ballCd || 0,
       ballQ: b.Q, addedMass: cs.ma || 0, spin: Math.hypot(...b.w), drift: Math.hypot(b.x[0], b.x[2]),
       state: this.state, totalMass,
     };

@@ -20,7 +20,7 @@
     <div class="transport" role="group" aria-label="Playback">
       <button id="btnReset" class="icon" title="Restart (R)" aria-label="Restart"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5" /></svg></button>
       <button id="btnPlay" class="icon primary" title="Play / pause (Space)" aria-label="Play or pause"><svg id="icoPlay" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" class="fill"/></svg></button>
-      <button id="btnStep" class="icon" title="Step one frame (.)" aria-label="Step one frame"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8z M18 4v16" /></svg></button>
+      <button id="btnStep" class="icon" title="Step one frame (. forward, , back)" aria-label="Step one frame"><svg viewBox="0 0 24 24"><path d="M5 4l10 8-10 8z M18 4v16" /></svg></button>
       <select id="speed" title="Time scale" aria-label="Time scale">
         <option value="2">2×</option><option value="1" selected>1×</option><option value="0.5">½×</option>
         <option value="0.25">¼×</option><option value="0.1">0.1×</option><option value="0.03">0.03×</option>
@@ -65,6 +65,12 @@
           <button id="showTrail" class="chip on" title="Payload trail">Trail</button>
         </div>
         <div class="perf" id="perf"></div>
+      </div>
+      <div class="timeline" id="timeline" role="group" aria-label="Replay">
+        <button id="btnReplay" class="chip" title="Play the recorded run back from the start (no re-simulation)">Replay</button>
+        <input type="range" id="scrub" min="0" max="0" value="0" step="1" aria-label="Scrub through the recorded run" />
+        <span id="scrubT" class="mono">0.00 s</span>
+        <button id="btnVideo" class="chip" title="Export a video of this run with its settings burned in (plus a JSON of the settings)">Export video</button>
       </div>
       <div class="lower">
         <div class="telemetry" id="telemetry"></div>

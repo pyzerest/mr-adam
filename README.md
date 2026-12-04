@@ -55,18 +55,27 @@ Pick a scenario from the top bar or set everything yourself in the left panel. F
 **Payload** and **Launch** restart the run; **Air**, **Static**, **Aero** and **Solver** apply live. Color the canopy
 by material, pressure difference, surface charge, membrane tension or ram-air exposure. Charts compare this
 run with the previous one; **Export CSV** saves the whole time series, **Save / Load config** round-trips JSON.
-Keys: `Space` play/pause, `R` restart, `.` single step.
+Keys: `Space` play/pause, `R` restart, `.` / `,` step forward / back, `Home` / `End` jump in the replay.
+
+The default scenario is a classroom toss in **Reno, NV (1373 m)**; the Air tab has Reno classroom and gym presets next
+to the sea-level ones, so you can see what the thinner air does to the same chute.
+
+**Replay and video.** Every run is recorded as it plays. Drag the timeline under the 3-D view to scrub through it,
+press **Replay** to watch it again (no re-simulation), and press Play from any point to continue. Restarting the same
+setup is instant: the packing step (hanging, folding, wrapping) is baked once and cached, also across app restarts.
+**Export video** replays the run while recording a `.webm` of the view with the altitude / speed HUD and a caption of
+the settings burned in, and saves a `.json` of the full configuration and outcome next to it (Load config accepts it).
 
 ## What is simulated
 
 | | |
 |---|---|
-| **Cloth** | XPBD with small steps (20 substeps/frame). Stretch stiffness from E·t, isometric bending from E·t³/12(1−ν²), material damping, point–triangle self-collision with friction, any planform (circle, ellipse, square, rectangle, polygon, cross), apex vent, sewn dome preform. Membrane tension comes from the constraint forces. |
+| **Cloth** | XPBD with small steps (20 substeps/frame). Stretch stiffness from E·t, isometric bending from E·t³/12(1−ν²), material damping, point–triangle self-collision with friction plus an untangling pass that finds cloth which has passed through itself and pulls it back out (so crumpled canopies open instead of jamming), any planform (circle, ellipse, square, rectangle, polygon, cross), apex vent, sewn dome preform. Membrane tension comes from the constraint forces. |
 | **Lines** | Tension-only segments with EA stiffness and cylinder drag that snap at their break force; optional riser. |
 | **Payload** | Rigid sphere with quaternion spin, Cd(Re), Magnus lift, buoyancy, spin damping, ground bounce, rolling friction. Presets range from a 2.7 g ball to water- and sand-filled ones and a golf ball. |
 | **Aerodynamics** | Per-triangle two-face pressure (windward stagnation, leeward suction, wake). Ram-air cavity pressure has a finite filling time, a Darcy permeability (CFM) loss and vent loss. Ram pressure only reaches surfaces the inflow can see (depth buffers) and air can get between folded layers. Also: breathing, added air mass, Strouhal vortex shedding, skin friction. Integrated linearly-implicitly. |
 | **Static** | Coulomb forces between charged cloth patches, induced polarization, ground image charges, ball charge, ambient E-field. Charge moves by humidity-dependent surface conduction and leaks through the air. Contact charging against the floor and ball follows the triboelectric series. Charge is clamped at corona breakdown (shown as sparks). Packing charges touching layers oppositely, which is why folded film clings. |
-| **Atmosphere** | ISA pressure, moist-air density, Sutherland viscosity, air or CO₂, power-law wind shear, von Kármán turbulence, updrafts. Presets range from classroom and dry winter to Denver, Pikes Peak and Mars. |
+| **Atmosphere** | ISA pressure, moist-air density, Sutherland viscosity, air or CO₂, power-law wind shear, von Kármán turbulence, updrafts. Presets range from Reno and sea-level classrooms and dry winter to Denver, Pikes Peak and Mars. |
 | **Packing** | Open, held by the apex, pie-folded (1–4 folds), wrapped around the ball, or crumpled; thrown at any speed and angle. There is also a wind-tunnel mode with the ball held fixed to measure Cd. |
 
 Detected outcomes include opening time, terminal velocity, Cd₀, opening shock, line breaks, streamers that never
