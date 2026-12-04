@@ -46,8 +46,10 @@ export function setup(sim) {
     const wrap = state === 'wrapped';
     const target = wrap ? [...b.x] : [b.x[0], b.x[1] + b.R + 0.03, b.x[2]];
     b.fixed = true;
-    sim.opts = { ...sim.opts, aero: false, gravity: false, stat: false, damp: 25, attractor: { x: target, k: wrap ? 900 : 700 } };
-    relax(sim, 0.45, 30);
+    // A gentle pull: squeezing harder than self-collision can resolve pushes cloth through itself,
+    // and those crossings stay locked in after release (the canopy then jams half-open).
+    sim.opts = { ...sim.opts, aero: false, gravity: false, stat: false, damp: 25, attractor: { x: target, k: wrap ? 300 : 250 } };
+    relax(sim, 0.6, 30);
     sim.opts.attractor = null;
     sim.opts.damp = 40;
     relax(sim, 0.05, 30);

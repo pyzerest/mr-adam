@@ -200,6 +200,7 @@ export const SCHEMA = [
         title: 'Integrator (XPBD, small steps)', fields: [
           num('solver.substeps', 'Substeps per frame', '', { min: 4, max: 80, step: 1, range: [5, 60], help: 'Default 20 (converged). More = stiffer, more accurate cloth; slower.' }),
           bool('solver.selfCollision', 'Cloth self-collision'),
+          bool('solver.edgeCollision', 'Edge–edge collision (experimental)', { help: 'Stops edges slipping through each other. Slower; currently makes some canopies stiffer.' }),
           num('solver.collisionFrac', 'Contact thickness', '× spacing', { min: 0.03, max: 0.5, step: 0.01 }),
           bool('solver.groundEnabled', 'Ground'),
         ],

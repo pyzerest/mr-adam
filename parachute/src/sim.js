@@ -166,7 +166,7 @@ export class Sim {
     this.opts = { aero: true, gravity: true, stat: true, attractor: null, damp: 0, ballCollide: true, selfCollide: true };
     this.x.fill(0); this.v.fill(0); this.p.fill(0); this.q.fill(0); this.fs.fill(0); this.pin.fill(0);
     this.sAlive.fill(1);
-    this.sideMap = null; this.triPairs = null; this.exposure = null; this.cav = null; this.gapFace = null;
+    this.sideMap = null; this.triPairs = null; this.edgeSideMap = null; this.edgePairs = null; this.exposure = null; this.cav = null; this.gapFace = null;
     this.vortex = { psi: this.rnd() * Math.PI * 2, amp: 0 };
     this.stats = newStats();
     this.events = [];
@@ -1033,7 +1033,100 @@ export class Sim {
       }
       contacts++;
     }
+    if (this.cfg.solver.edgeCollision) contacts += this.edgeCollide(th);
     this.fs_.selfContacts += contacts;
+  }
+
+  // Edge–edge contacts. Point–triangle tests alone let two edges slide through each other
+  // (no vertex ever enters a triangle), which happens constantly when crumpled cloth flips over;
+  // the point–triangle side flags then lock the crossing in and the canopy jams in a tangle.
+  buildEdgePairs(th) {
+    const x = this.x, rest = this.rest, A = this.eA, B = this.eB, ne = A.length, sp = this.mesh.spacing;
+    const cs = 1.6 * sp + 2 * th, inv = 1 / cs;
+    const size = this.edgeHashSize || (this.edgeHashSize = 2 * ne + 1);
+    const start = this.edgeStart || (this.edgeStart = new Int32Array(size + 1));
+    const ent = this.edgeEnt || (this.edgeEnt = new Int32Array(ne));
+    const cellOf = this.edgeCell || (this.edgeCell = new Int32Array(ne));
+    const hc = (xi, yi, zi) => Math.abs((xi * 92837111) ^ (yi * 689287499) ^ (zi * 283923481)) % size;
+    const mid = (k, j) => (x[3 * A[k] + j] + x[3 * B[k] + j]) / 2;
+    start.fill(0);
+    for (let k = 0; k < ne; k++) { const h = hc(Math.floor(mid(k, 0) * inv), Math.floor(mid(k, 1) * inv), Math.floor(mid(k, 2) * inv)); cellOf[k] = h; start[h]++; }
+    let acc = 0;
+    for (let i = 0; i < size; i++) { acc += start[i]; start[i] = acc; }
+    start[size] = acc;
+    for (let k = 0; k < ne; k++) { start[cellOf[k]]--; ent[start[cellOf[k]]] = k; }
+    let P = this.edgePairs || (this.edgePairs = new Int32Array(ne * 12));
+    let np = 0;
+    const seen = this._edgeSeen || (this._edgeSeen = new Int32Array(size).fill(-1));
+    const rmin2 = (3 * sp) ** 2, reach = 2 * th + 0.25 * sp;
+    if (!this.restMid) {
+      this.restMid = new Float64Array(3 * ne);
+      for (let k = 0; k < ne; k++) for (let j = 0; j < 3; j++) this.restMid[3 * k + j] = (rest[3 * A[k] + j] + rest[3 * B[k] + j]) / 2;
+    }
+    const rm = this.restMid, len = this.eL;
+    const oldSide = this.edgeSideMap || new Map(), newSide = new Map();
+    const cp = this._cp || (this._cp = [0, 0, 0, 0, 0, 0]);
+    for (let e = 0; e < ne; e++) {
+      const a = A[e], b = B[e];
+      const cx = Math.floor(mid(e, 0) * inv), cy = Math.floor(mid(e, 1) * inv), cz = Math.floor(mid(e, 2) * inv);
+      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
+        const h = hc(cx + ox, cy + oy, cz + oz);
+        if (seen[h] === e) continue;
+        seen[h] = e;
+        for (let q = start[h]; q < start[h + 1]; q++) {
+          const f = ent[q];
+          if (f <= e) continue;
+          const c = A[f], d = B[f];
+          if (c === a || c === b || d === a || d === b) continue;
+          // skip edges within a few spacings in the sewn rest shape: that is ordinary bending of
+          // one patch of cloth, not two layers meeting
+          let dx = rm[3 * e] - rm[3 * f], dy = rm[3 * e + 1] - rm[3 * f + 1], dz = rm[3 * e + 2] - rm[3 * f + 2];
+          if (dx * dx + dy * dy + dz * dz < rmin2) continue;
+          dx = mid(e, 0) - mid(f, 0); dy = mid(e, 1) - mid(f, 1); dz = mid(e, 2) - mid(f, 2);
+          const lim = 0.5 * (len[e] + len[f]) + reach;
+          if (dx * dx + dy * dy + dz * dz > lim * lim) continue;
+          if (!segClosest(x, a, b, c, d, cp)) continue;
+          if (cp[5] > reach) continue;
+          const sd = cp[4]; // signed separation along n = (d1 × d2)/|…|
+          const key = e * ne + f;
+          let side = sd >= 0 ? 1 : -1;
+          const prev = oldSide.get(key);
+          if (prev !== undefined && Math.abs(sd) < th) side = prev;
+          newSide.set(key, side);
+          if (np + 3 > P.length) { const nw = new Int32Array(P.length * 2); nw.set(P); P = this.edgePairs = nw; }
+          P[np++] = e; P[np++] = f; P[np++] = side;
+        }
+      }
+    }
+    for (let i = 0; i < size; i++) seen[i] = -1;
+    this.nEdgePairs = np / 3;
+    this.edgeSideMap = newSide;
+  }
+
+  edgeCollide(th) {
+    if (this.sub % 4 === 0 || this.edgePairs == null || this._ePairTh !== th) { this.buildEdgePairs(th); this._ePairTh = th; }
+    const x = this.x, w = this.w, pin = this.pin, A = this.eA, B = this.eB, P = this.edgePairs, np = this.nEdgePairs;
+    const cp = this._cp;
+    let contacts = 0;
+    for (let k = 0; k < np; k++) {
+      const e = P[3 * k], f = P[3 * k + 1], side = P[3 * k + 2];
+      const a = A[e], b = B[e], c = A[f], d = B[f];
+      if (!segClosest(x, a, b, c, d, cp)) continue;
+      const s = cp[0], t = cp[1], nx = cp[2], ny = cp[3], nz = cp[6];
+      const dsep = cp[4] * side;
+      if (dsep >= th || dsep < -2 * th) continue;
+      const wa = pin[a] ? 0 : w[a], wb = pin[b] ? 0 : w[b], wc = pin[c] ? 0 : w[c], wd = pin[d] ? 0 : w[d];
+      const W = wa * (1 - s) * (1 - s) + wb * s * s + wc * (1 - t) * (1 - t) + wd * t * t;
+      if (W === 0) continue;
+      const lam = (th - dsep) / W;
+      const gx = nx * side * lam, gy = ny * side * lam, gz = nz * side * lam;
+      let o = 3 * a, m = wa * (1 - s); x[o] += m * gx; x[o + 1] += m * gy; x[o + 2] += m * gz;
+      o = 3 * b; m = wb * s; x[o] += m * gx; x[o + 1] += m * gy; x[o + 2] += m * gz;
+      o = 3 * c; m = wc * (1 - t); x[o] -= m * gx; x[o + 1] -= m * gy; x[o + 2] -= m * gz;
+      o = 3 * d; m = wd * t; x[o] -= m * gx; x[o + 1] -= m * gy; x[o + 2] -= m * gz;
+      contacts++;
+    }
+    return contacts;
   }
 
   edgeDamping(h) {
@@ -1386,6 +1479,29 @@ export class Sim {
     for (let i = 0; i < G * G; i++) cnt += grid[i];
     return cnt * cs * cs;
   }
+}
+
+// Closest points of segments ab and cd (interior only; endpoint contacts are point–triangle
+// territory). out = [s, t, nx, ny, sepAlongN, dist, nz], n = normalised (ab × cd).
+function segClosest(x, a, b, c, d, out) {
+  const A = 3 * a, B = 3 * b, C = 3 * c, D = 3 * d;
+  const ux = x[B] - x[A], uy = x[B + 1] - x[A + 1], uz = x[B + 2] - x[A + 2];
+  const vx = x[D] - x[C], vy = x[D + 1] - x[C + 1], vz = x[D + 2] - x[C + 2];
+  const wx = x[A] - x[C], wy = x[A + 1] - x[C + 1], wz = x[A + 2] - x[C + 2];
+  let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+  const nl = Math.hypot(nx, ny, nz);
+  const uu = ux * ux + uy * uy + uz * uz, vv = vx * vx + vy * vy + vz * vz;
+  if (nl < 0.05 * Math.sqrt(uu * vv)) return false; // near-parallel: no well-defined crossing side
+  nx /= nl; ny /= nl; nz /= nl;
+  const uv = ux * vx + uy * vy + uz * vz, uw = ux * wx + uy * wy + uz * wz, vw = vx * wx + vy * wy + vz * wz;
+  const den = uu * vv - uv * uv;
+  const s = (uv * vw - vv * uw) / den, t = (uu * vw - uv * uw) / den;
+  if (s <= 0.02 || s >= 0.98 || t <= 0.02 || t >= 0.98) return false;
+  const px = wx + s * ux - t * vx, py = wy + s * uy - t * vy, pz = wz + s * uz - t * vz;
+  out[0] = s; out[1] = t; out[2] = nx; out[3] = ny; out[6] = nz;
+  out[4] = px * nx + py * ny + pz * nz;
+  out[5] = Math.hypot(px, py, pz);
+  return true;
 }
 
 function newStats() {

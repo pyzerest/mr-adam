@@ -13,6 +13,16 @@ export const CANOPY_MATERIALS = {
     permeability: 0, tribo: -90, epsR: 2.3, logRs50: 15.5, rhSens: 0.15, friction: 0.25,
     tensile: 25e6, damping: 0.08, color: '#f3f1ea', opacity: 0.8,
   },
+  'painters-plastic': {
+    name: "Painter's plastic drop cloth (0.31 mil, 8 µm HDPE)", arealDensity: 0.0075, thickness: 7.9e-6, youngs: 0.9e9,
+    permeability: 0, tribo: -90, epsR: 2.3, logRs50: 15.5, rhSens: 0.15, friction: 0.22,
+    tensile: 30e6, damping: 0.06, color: '#eef2f2', opacity: 0.5,
+  },
+  'painters-plastic-031mm': {
+    name: 'Painter\'s plastic sheeting (0.31 mm, 12 mil LDPE)', arealDensity: 0.287, thickness: 310e-6, youngs: 0.2e9,
+    permeability: 0, tribo: -90, epsR: 2.3, logRs50: 15.5, rhSens: 0.15, friction: 0.3,
+    tensile: 14e6, damping: 0.12, color: '#e9eeee', opacity: 0.8,
+  },
   'contractor-bag': {
     name: 'Contractor bag LDPE (45 µm)', arealDensity: 0.0414, thickness: 45e-6, youngs: 0.2e9,
     permeability: 0, tribo: -90, epsR: 2.3, logRs50: 15.5, rhSens: 0.15, friction: 0.3,
@@ -95,9 +105,9 @@ export const PAYLOADS = {
   'pingpong-40': { name: 'Ping-pong ball 40 mm (2.7 g)', diameter: 0.040, mass: 0.0027, inertiaK: 2 / 3, restitution: 0.89, friction: 0.25, tribo: -40, epsR: 2.8, color: '#ffffff' },
   'pingpong-orange': { name: 'Orange ping-pong ball 40 mm', diameter: 0.040, mass: 0.0027, inertiaK: 2 / 3, restitution: 0.89, friction: 0.25, tribo: -40, epsR: 2.8, color: '#ff8a1f' },
   'pingpong-38': { name: 'Old 38 mm ball (2.5 g)', diameter: 0.038, mass: 0.0025, inertiaK: 2 / 3, restitution: 0.88, friction: 0.25, tribo: -40, epsR: 2.8, color: '#ffffff' },
-  'pingpong-rice': { name: 'Ping-pong ball, rice-filled (≈26 g)', diameter: 0.040, mass: 0.026, inertiaK: 0.45, restitution: 0.25, friction: 0.3, tribo: -40, epsR: 2.8, color: '#fff7e0' },
-  'pingpong-water': { name: 'Ping-pong ball, water-filled (≈34 g)', diameter: 0.040, mass: 0.034, inertiaK: 0.12, restitution: 0.35, friction: 0.25, tribo: -40, epsR: 2.8, color: '#e8f6ff' },
-  'pingpong-sand': { name: 'Ping-pong ball, sand-filled (≈53 g)', diameter: 0.040, mass: 0.053, inertiaK: 0.42, restitution: 0.15, friction: 0.3, tribo: -40, epsR: 2.8, color: '#f1e2b8' },
+  'pingpong-rice': { name: 'Ping-pong ball, rice-filled (≈26 g)', diameter: 0.040, mass: 0.026, inertiaK: 0.45, restitution: 0.08, friction: 0.3, tribo: -40, epsR: 2.8, color: '#fff7e0' },
+  'pingpong-water': { name: 'Ping-pong ball, water-filled (≈34 g)', diameter: 0.040, mass: 0.034, inertiaK: 0.12, restitution: 0.12, friction: 0.25, tribo: -40, epsR: 2.8, color: '#e8f6ff' },
+  'pingpong-sand': { name: 'Ping-pong ball, sand-filled (≈53 g)', diameter: 0.040, mass: 0.053, inertiaK: 0.42, restitution: 0.04, friction: 0.3, tribo: -40, epsR: 2.8, color: '#f1e2b8' },
   'golf-ball': { name: 'Golf ball (45.9 g)', diameter: 0.0427, mass: 0.0459, inertiaK: 0.4, restitution: 0.78, friction: 0.35, tribo: -20, epsR: 3, color: '#f8f8f8' },
 };
 
@@ -194,7 +204,7 @@ const BASE = {
     cn: 0.85, cpCavity: 1.0, cpWake: 0.4, cf: 0.012, addedMass: 0.5, vortex: 0.12, strouhal: 0.14, ventLoss: 2.0, foldIngress: 0.35,
     openRef: 0.55,
   },
-  solver: { substeps: 20, iterations: 1, selfCollision: true, collisionFrac: 0.12, frameDt: 1 / 60, groundEnabled: true },
+  solver: { substeps: 20, iterations: 1, selfCollision: true, edgeCollision: false, collisionFrac: 0.12, frameDt: 1 / 60, groundEnabled: true },
 };
 
 export function defaultConfig() {
